@@ -1,0 +1,33 @@
+[project]
+name = "chat-align"
+version = "0.1.0"
+description = "Self-scoring InfoNCA chat for Open-Reasoner-Zero-7B on one 11 GB GPU"
+requires-python = "==3.12.*"
+dependencies = [
+    "gguf>=0.17",
+    "huggingface_hub",
+    "numpy",
+    "prompt_toolkit>=3.0.52",
+    "regex",
+    "torch",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+# Same drive as the project, so wheels are hardlinked instead of copied.
+cache-dir = ".cache/uv"
+
+[[tool.uv.index]]
+name = "pytorch"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch" }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

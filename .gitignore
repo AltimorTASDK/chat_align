@@ -1,0 +1,9 @@
+# Environment and downloads (llama.cpp, kernel cache, uv cache)
+.venv/
+.cache/
+
+# Weights, contexts and transcripts of each chat
+checkpoints/
+
+__pycache__/
+.pytest_cache/
