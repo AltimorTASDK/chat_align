@@ -5,11 +5,12 @@ import os
 import re
 import threading
 import time
+from functools import partial
 from pathlib import Path
 
 import torch
 
-from context import Context, ReplaceError, Turn, find_call, is_malformed_call
+from context import CALL, Context, ReplaceError, Turn, find_call, is_malformed_call
 from engine import CONTEXT, Branch, Cancelled, Engine, Sampling
 from train import Trainer, new_adapter, write_adapter
 
@@ -31,15 +32,15 @@ class ContextFull(Exception):
     pass
 
 
-def reply_stop(text: str) -> int | None:
+def reply_stop(text: str, thinking: bool) -> int | None:
     """End a reply at a context edit, or where the model starts writing the user's next turn."""
     at = text.find("\nUser:", max(0, len(text) - 64))
     if at >= 0:
         return at
     if "</replace>" in text[-48:]:
-        if call := find_call(text):
+        if call := find_call(text, thinking):
             return call[0]
-        if is_malformed_call(text):
+        if is_malformed_call(text, thinking):
             return len(text.rstrip())
     return None
 
@@ -176,10 +177,13 @@ class Session:
                         raise
                     self.note = str(e)
                     break
+                thinking = self.context.thinking
                 self.context.append(reply)
                 self.used = len(self.tokens())
-                event = self._edit(reply)
+                event = self._edit(reply, thinking)
                 if not event:
+                    if CALL.search(reply):
+                        self.note = "a context edit inside <think> or <answer> was ignored"
                     break
                 call = event.get("pattern"), event.get("with")
                 if not event["ok"] and call in tried:
@@ -197,10 +201,10 @@ class Session:
             self.live, self.status = [], ""
         self.save(self.events[recorded:])
 
-    def _edit(self, reply: str) -> dict | None:
+    def _edit(self, reply: str, thinking: bool) -> dict | None:
         """Run the context edit that the reply ends with, if any, and show the model the result."""
         ok = False
-        call = find_call(reply)
+        call = find_call(reply, thinking)
         if call and call[0] == len(reply):
             _, pattern, replacement = call
             event = {"type": "edit", "pattern": pattern, "with": replacement}
@@ -210,10 +214,10 @@ class Session:
                 result = f"Replaced {n} match{'es' * (n > 1)}. The context now has {self.used} of {CONTEXT} tokens."
             except ReplaceError as e:
                 result = f"Error: {e}. Nothing was changed."
-        elif is_malformed_call(reply):
+        elif is_malformed_call(reply, thinking):
             event = {"type": "edit"}
             result = (
-                "Error: write <replace><pattern>REGEX</pattern><with>NEW TEXT</with></replace>. Nothing was changed."
+                "Error: the form is <replace><pattern>REGEX</pattern><with>NEW TEXT</with></replace>. Nothing was changed."
             )
         else:
             return None
@@ -252,7 +256,7 @@ class Session:
         self.status = "reading the context"
         if not self.engine.prefill(prompt[:-1], self.cancel.is_set):
             raise Cancelled
-        replies = self.engine.fork(prompt[-1], limit, reply_stop)
+        replies = self.engine.fork(prompt[-1], limit, partial(reply_stop, thinking=self.context.thinking))
         self._run("reply", replies)
         scores, judgements, trained = [None] * len(replies), [""] * len(replies), None
         if self.choices > 1:

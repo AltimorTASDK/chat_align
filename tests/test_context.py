@@ -136,13 +136,29 @@ def test_unusual_replies_can_still_be_edited():
 
 def test_finds_calls():
     call = "<replace><pattern>a.b</pattern><with></with></replace>"
-    assert find_call("text " + call) == (5 + len(call), "a.b", "")
-    assert find_call("<replace>\n<pattern>\na\n</pattern>\n<with>\nb\n</with>\n</replace>")[1:] == ("a", "b\n")
-    assert find_call("I could use <replace> here. " + call)[1] == "a.b"
-    assert find_call("<replace><pattern>a") is None
+    assert find_call("text " + call, False) == (5 + len(call), "a.b", "")
+    assert find_call("<replace>\n<pattern>\na\n</pattern>\n<with>\nb\n</with>\n</replace>", False)[1:] == ("a", "b\n")
+    assert find_call("I could use <replace> here. " + call, False)[1] == "a.b"
+    assert find_call("<replace><pattern>a", False) is None
     nested = "<replace><pattern><replace>.*?</replace>"
-    assert find_call(nested) is None and not is_malformed_call(nested)
-    assert find_call(nested + "</pattern><with>x</with></replace>")[1] == "<replace>.*?</replace>"
-    assert is_malformed_call("<replace>a</replace>")
-    assert is_malformed_call("<replace><pattern>a</pattern></replace>")
-    assert not is_malformed_call("nothing here </replace>")
+    assert find_call(nested, False) is None and not is_malformed_call(nested, False)
+    assert find_call(nested + "</pattern><with>x</with></replace>", False)[1] == "<replace>.*?</replace>"
+    assert is_malformed_call("<replace>a</replace>", False)
+    assert is_malformed_call("<replace><pattern>a</pattern></replace>", False)
+    assert not is_malformed_call("nothing here </replace>", False)
+
+
+def test_calls_inside_think_and_answer_are_text():
+    call = "<replace><pattern>a</pattern><with></with></replace>"
+    prune = "<replace><pattern><think>.*?</think></pattern><with></with></replace>"
+    for c in (call, prune):
+        for text in (f" maybe {c}", f" x </think> <answer> {c}", f" x </think> <answer> <answer> {c}"):
+            assert find_call(text, True) is None and not is_malformed_call(text, True)
+        # A quoted call, with tags of its own, does not end the think block; the real one is found.
+        for text in (f" maybe {c} or {c} </think> {c}", f" use <replace><pattern> then </think>\n{c}"):
+            assert find_call(text, True)[0] == len(text)
+        text = f" x </think> <answer> y </answer> {c}"
+        assert find_call(text, True)[0] == len(text)
+        assert find_call(f" then {c}", False) is not None
+    assert not is_malformed_call(" <replace>a</replace>", True)
+    assert is_malformed_call(" </think> <replace>a</replace>", True)

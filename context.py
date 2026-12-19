@@ -24,9 +24,10 @@ THINK = "<think>"
 
 TOOL_HELP = """\
 [Context tool. This conversation can hold {limit} tokens. To free space, the Assistant can replace \
-earlier text using a Python regex, by writing:
+earlier text using a Python regex. It first finishes thinking, and then, between the think block and the answer \
+block, writes:
 <replace><pattern>REGEX</pattern><with>NEW TEXT</with></replace>
-Every match is replaced, and the Assistant is then told how it went. The regex can span lines: "." also matches \
+Inside a think or answer block this does nothing. Every match is replaced, and the Assistant is then told how it went. The regex can span lines: "." also matches \
 newlines, and "^" and "$" match at each line. Begin it with (?<=^Assistant: ) to match only where a reply \
 starts. \\1 in the new text inserts group 1. Leave the new text empty to delete, or write a short summary to \
 compact. Only text between the first and the latest User \
@@ -40,6 +41,10 @@ ANCHOR_HINT = "Begin the regex with (?<=^Assistant: ) to match only where a repl
 
 CALL = re.compile(r"<replace>\s*<pattern>(.*?)</pattern>\s*<with>(.*?)</with>\s*</replace>", re.S)
 RESULT = re.compile(r"<result>.*?</result>", re.S)
+QUOTED_CALL = re.compile(  # as CALL, but not running on from an unfinished call into the next one
+    r"<replace>\s*<pattern>(?:(?!<replace>\s*<pattern>).)*?</pattern>\s*<with>.*?</with>\s*</replace>", re.S
+)
+CALL_OR_TAG = re.compile(r"<replace>|</?(think|answer)>")
 MARKER = re.compile(r"^(User|Assistant): ", re.M)
 TAG = re.compile(r"</?(?:think|answer)>")
 THINK_PAIR = ["<think>", "</think>"]
@@ -56,9 +61,27 @@ class Turn:
     text: str
 
 
-def find_call(reply: str) -> tuple[int, str, str] | None:
-    """(end, pattern, replacement) of the first complete tool call."""
-    m = CALL.search(reply)
+def _call_starts(reply: str, thinking: bool) -> list[int]:
+    """Where "<replace>" occurs outside think and answer blocks. `thinking`: the reply starts in one."""
+    block, starts, at = "think" if thinking else None, [], 0
+    while m := CALL_OR_TAG.search(reply, at):
+        at = m.end()
+        if m[0] == "<replace>":
+            if not block:
+                starts.append(m.start())
+            # Tags in the pattern of a call, even one only quoted in a think block, are not real ones.
+            call = (QUOTED_CALL if block else CALL).match(reply, m.start())
+            at = call.end() if call else at
+        elif not m[0].startswith("</"):
+            block = block or m[1]
+        elif m[1] == block:
+            block = None
+    return starts
+
+
+def find_call(reply: str, thinking: bool) -> tuple[int, str, str] | None:
+    """(end, pattern, replacement) of the first complete tool call outside think and answer blocks."""
+    m = next(filter(None, (CALL.match(reply, at) for at in _call_starts(reply, thinking))), None)
     if not m:
         return None
     pattern, replacement = (g[1:] if g.startswith("\n") else g for g in m.groups())
@@ -67,17 +90,16 @@ def find_call(reply: str) -> tuple[int, str, str] | None:
     return m.end(), pattern, replacement
 
 
-def is_malformed_call(reply: str) -> bool:
-    """Whether the reply just closed a call that does not follow the syntax."""
-    if not reply.rstrip().endswith("</replace>") or "<replace>" not in reply or find_call(reply):
+def is_malformed_call(reply: str, thinking: bool) -> bool:
+    """Whether the reply just closed such a call without following the syntax."""
+    starts = _call_starts(reply, thinking)
+    if not reply.rstrip().endswith("</replace>") or not starts or find_call(reply, thinking):
         return False
-    opening = None
-    for opening in re.finditer(r"<replace>\s*<pattern>", reply):
-        pass
-    if opening is None:
+    openings = [m for at in starts if (m := re.compile(r"<replace>\s*<pattern>").match(reply, at))]
+    if not openings:
         return True
     # "</replace>" may be part of a pattern or replacement that is still being written.
-    _, closed, rest = reply[opening.end() :].partition("</pattern>")
+    _, closed, rest = reply[openings[-1].end() :].partition("</pattern>")
     return bool(closed) and not (re.match(r"\s*<with>", rest) and "</with>" not in rest)
 
 
@@ -128,6 +150,11 @@ class Context:
         if not self.turns:
             text = TOOL_HELP.format(limit=limit) + text
         self.turns += [Turn("User", text), Turn("Assistant", THINK)]
+
+    @property
+    def thinking(self) -> bool:
+        """Whether the next reply starts inside a think block: always, except after a context edit."""
+        return self.turns[-1].text == THINK
 
     def append(self, text: str):
         self.turns[-1].text += text

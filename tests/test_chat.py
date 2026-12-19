@@ -179,9 +179,10 @@ def test_parse_score(text, score):
 
 def test_stops():
     call = "<replace><pattern>a</pattern><with>b</with></replace>"
-    assert reply_stop("so " + call + " and") == 3 + len(call)
-    assert reply_stop("answer\nUser: next") == 6
-    assert reply_stop("answer") is None
+    assert reply_stop("so " + call + " and", False) == 3 + len(call)
+    assert reply_stop("so " + call + " and", True) is None
+    assert reply_stop("answer\nUser: next", True) == 6
+    assert reply_stop("answer", True) is None
     assert judge_stop("<answer> 1 </answer>") is None
     assert judge_stop("x </think> <answer> 1 </answer>") is not None
 
@@ -220,14 +221,14 @@ GOOD = "<replace><pattern>(?<=^Assistant: )<think>.*?</think> </pattern><with></
 
 
 def test_edit_shrinks_the_context_and_not_the_transcript(session):
-    replies(session, " one </think> <answer> 1 </answer>", " I prune. " + GOOD, " ok </think> <answer> done </answer>")
+    replies(session, " one </think> <answer> 1 </answer>", " I prune. </think> " + GOOD, " <answer> done </answer>")
     session.send("first")
     used = session.used
     session.send("prune with " + GOOD)  # quoting the call does not break it
     active, full = session.context.render(), session.transcript()
     assert "Assistant: <answer> 1 </answer>\n" in active and "<think> one" not in active
     assert "<think> one </think>" in full and "Replaced 1 match." in full
-    assert active.endswith("</result>\n ok </think> <answer> done </answer>")
+    assert active.endswith("</result>\n <answer> done </answer>")
     assert session.used > used
 
     again = Session(session.directory, 6, Sampling(), 1.0, 1e-5, 4096)
@@ -236,14 +237,23 @@ def test_edit_shrinks_the_context_and_not_the_transcript(session):
 
 def test_a_repeated_failing_edit_ends_the_turn(session):
     bad = "<replace><pattern>absent</pattern><with></with></replace>"
-    replies(session, bad, bad, "never reached")
+    replies(session, " </think> " + bad, bad, "never reached")
     session.send("go")
     assert "never reached" not in session.context.render()
     assert "repeated" in session.note
 
 
+def test_an_edit_inside_the_think_block_is_ignored(session):
+    replies(session, " one </think> <answer> 1 </answer>", f" maybe {GOOD} </think> <answer> 2 </answer>")
+    session.send("first")
+    session.send("second")
+    assert "<think> one </think>" in session.context.render()
+    assert [e["type"] for e in session.events] == ["user", "reply"] * 2
+    assert "ignored" in session.note
+
+
 def test_failure_restores_the_conversation(session):
-    replies(session, " a </think> <answer> b </answer>", GOOD, Cancelled())
+    replies(session, " a </think> <answer> b </answer>", " </think> " + GOOD, Cancelled())
     session.send("first")
     active, full = session.context.render(), session.transcript()
     with pytest.raises(Cancelled):

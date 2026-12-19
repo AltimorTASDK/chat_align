@@ -43,6 +43,9 @@ The first prompt tells the model about its one tool:
 <replace><pattern>REGEX</pattern><with>NEW TEXT</with></replace>
 ```
 
+It has to be outside `<think>` and `<answer>`, normally between the two. Inside them it is plain text, so the model
+can think about an edit without making it.
+
 The regex runs over the text from the first through the latest user turn, with `.` matching newlines and `^`/`$`
 matching at lines. The reply being written is not searched. The model sees the outcome and goes on. An edit is
 refused, and changes nothing, if any match touches the first or the latest user turn, or if the result would not
