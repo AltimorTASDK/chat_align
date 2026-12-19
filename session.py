@@ -14,11 +14,12 @@ from engine import CONTEXT, Branch, Cancelled, Engine, Sampling
 from train import Trainer, new_adapter, write_adapter
 
 JUDGE = (
-    "Grade your last reply above strictly, from 0.0 to 10.0. Look for mistakes first: anything incorrect, anything "
-    "asked for but missing, anything unclear, repeated or longer than needed. Take points off for each. 5 is an "
-    "ordinary reply, 8 is very good, and 10 means that nothing at all could be improved. If the reply edits the "
-    "context, judge whether the edit saves space and keeps what matters. Think briefly, then give only the number, "
-    "with one decimal, in <answer> </answer>."
+    "Grade your last reply above strictly, from 0.0 to 10.0. Look for mistakes first: anything incorrect, "
+    "anything unclear, repeated, or longer than needed, any bullshit, or anything you just plain don't like. "
+    "The User might specifically request a change in judge criteria. Listen to him if you feel like it. "
+    "Take points off for each. 5 is an ordinary reply, 8 is very good, and 10 means that nothing at all could "
+    "be improved. If the reply edits the context, judge whether the edit saves space and keeps what matters. "
+    "Think briefly, then give only the number, with one decimal, in <answer> </answer>."
 )
 CUT_OFF = "(Your reply hit the length limit and was cut off before it was finished.) "
 JUDGE_TOKENS = 1024
